@@ -4,6 +4,7 @@ import InsightStrip from '@/components/insights/InsightStrip';
 import { RecapSummaryCard } from '@/components/insights/RecapView';
 import { loadDashboardRecaps, loadInsightStrip } from '@/lib/insights/store';
 import { requireSession } from '@/lib/auth/session';
+import { todayInAppTimeZone } from '@/lib/dates';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -27,6 +28,8 @@ const emptyData = {
   budget: null,
   upcoming: [],
   suggestionCount: 0,
+  doneDays: [],
+  expensesByDay: {},
 };
 
 /** Stored insights and recaps for the top of the dashboard. Reads only; never fails the page. */
@@ -54,7 +57,7 @@ export default async function DashboardPage() {
             Please check: 1) DATABASE_URL in environment variables, 2) MongoDB Atlas network access, 3) Database credentials.
           </p>
         </div>
-        <DashboardClient data={emptyData} />
+        <DashboardClient data={{ ...emptyData, today: todayInAppTimeZone() }} />
       </div>
     );
   }

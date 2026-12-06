@@ -178,6 +178,8 @@ interface ExpenseFormProps {
   submitIntentRef?: MutableRefObject<SubmitIntent>;
   /** Show the one-line entry ("12.50 lunch chipotle discover yesterday") above the form. */
   quickLine?: boolean;
+  /** Date (YYYY-MM-DD) a new expense starts on; today when unset. */
+  defaultDate?: string;
 }
 
 /** Fields the one-line entry can fill. */
@@ -290,6 +292,7 @@ export default function ExpenseForm({
   formId = 'expense-form',
   submitIntentRef,
   quickLine = false,
+  defaultDate,
 }: ExpenseFormProps) {
   const toast = useToast();
   const merchantRule = useMerchantRulePrompt();
@@ -350,7 +353,7 @@ export default function ExpenseForm({
   } = useForm<ExpenseFormData>({
     resolver: zodResolver(expenseSchema),
     defaultValues: {
-      date: expense?.date ? toDayString(expense.date) : todayInAppTimeZone(),
+      date: expense?.date ? toDayString(expense.date) : defaultDate ?? todayInAppTimeZone(),
       amount: expense?.amount.toString() || '',
       categoryId: expense?.categoryId || '',
       subcategoryId: expense?.subcategoryId || '',
@@ -591,7 +594,7 @@ export default function ExpenseForm({
     if (!quickLine) return;
     const blank: Record<LineField, string> = {
       amount: '',
-      date: todayInAppTimeZone(),
+      date: defaultDate ?? todayInAppTimeZone(),
       accountId: initialAccountId,
       categoryId: '',
       subcategoryId: '',

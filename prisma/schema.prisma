@@ -502,6 +502,14 @@ model InsightPreference {
   updatedAt  DateTime @updatedAt
 }
 
+/// A day the user marked as fully logged on Home (the logging streak).
+model LoggedDay {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  /// YYYY-MM-DD
+  day       String   @unique
+  createdAt DateTime @default(now())
+}
+
 /// One row per day the insights check ran. The unique day makes the check
 /// idempotent: two tabs opening at once produce one run and one model call.
 model InsightRun {
