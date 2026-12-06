@@ -46,7 +46,7 @@ const cronRuns = { recurring: 0, insights: 0 };
 vi.mock('@/lib/recurring', () => ({
   runDueRecurring: async () => {
     cronRuns.recurring += 1;
-    return { posted: 0 };
+    return { posted: 0, errors: [] };
   },
 }));
 vi.mock('@/lib/insights/store', () => ({
@@ -76,7 +76,7 @@ function configure(options: { production: boolean; configured: boolean }) {
 
 test('a session token verifies with the secret that sealed it', async () => {
   const now = Date.now();
-  const token = await createSessionToken(SECRET, { persist: true, now });
+  const token = await createSessionToken(SECRET, { userId: 'owner', persist: true, now });
   const session = await verifySessionToken(token, SECRET, now + 1000);
   assert.ok(session);
   assert.equal(session.persist, true);
@@ -87,7 +87,7 @@ test('a session token verifies with the secret that sealed it', async () => {
 });
 
 test('a tampered token is rejected', async () => {
-  const token = await createSessionToken(SECRET, { persist: true });
+  const token = await createSessionToken(SECRET, { userId: 'owner', persist: true });
   const middle = Math.floor(token.length / 2);
   const flip = (at: number) => token.slice(0, at) + (token[at] === 'A' ? 'B' : 'A') + token.slice(at + 1);
   // In the encrypted payload, and in the signature near the end.
@@ -97,7 +97,7 @@ test('a tampered token is rejected', async () => {
 });
 
 test('a token sealed with another secret is rejected', async () => {
-  const token = await createSessionToken(OTHER_SECRET, { persist: true });
+  const token = await createSessionToken(OTHER_SECRET, { userId: 'owner', persist: true });
   assert.equal(await verifySessionToken(token, SECRET), null);
 });
 
@@ -109,23 +109,23 @@ test('garbage and missing tokens are rejected without throwing', async () => {
 
 test('an expired token is rejected', async () => {
   const now = Date.now();
-  const persistent = await createSessionToken(SECRET, { persist: true, now: now - 31 * DAY });
+  const persistent = await createSessionToken(SECRET, { userId: 'owner', persist: true, now: now - 31 * DAY });
   assert.equal(await verifySessionToken(persistent, SECRET, now), null);
 
-  const short = await createSessionToken(SECRET, { persist: false, now: now - 13 * HOUR });
+  const short = await createSessionToken(SECRET, { userId: 'owner', persist: false, now: now - 13 * HOUR });
   assert.equal(await verifySessionToken(short, SECRET, now), null);
 
   // Still inside their lifetimes.
-  const fresh = await createSessionToken(SECRET, { persist: true, now: now - 29 * DAY });
+  const fresh = await createSessionToken(SECRET, { userId: 'owner', persist: true, now: now - 29 * DAY });
   assert.ok(await verifySessionToken(fresh, SECRET, now));
-  const freshShort = await createSessionToken(SECRET, { persist: false, now: now - 11 * HOUR });
+  const freshShort = await createSessionToken(SECRET, { userId: 'owner', persist: false, now: now - 11 * HOUR });
   assert.ok(await verifySessionToken(freshShort, SECRET, now));
   assert.equal(SHORT_TTL_SECONDS, 12 * 60 * 60);
 });
 
 test('only a persistent session older than a day is renewed', async () => {
   const now = Date.now();
-  const base = { v: 1 as const, exp: now + DAY };
+  const base = { v: 2 as const, u: 'owner', exp: now + DAY };
   assert.equal(needsRefresh({ ...base, iat: now - 2 * DAY, persist: true }, now), true);
   assert.equal(needsRefresh({ ...base, iat: now - HOUR, persist: true }, now), false);
   assert.equal(needsRefresh({ ...base, iat: now - 2 * DAY, persist: false }, now), false);
@@ -223,14 +223,20 @@ test('the configuration names what is missing', () => {
   assert.match((short as { missing: string[] }).missing[0], /AUTH_SECRET \(must be at least 32 characters\)/);
   assert.deepEqual(readAuthConfig({ AUTH_PASSWORD_HASH: 'h', AUTH_SECRET: SECRET }), {
     configured: true,
-    passwordHash: 'h',
     secret: SECRET,
+    users: [{ id: 'owner', passwordHash: 'h' }],
+    problems: [],
   });
 });
 
 // ==================== THE GATE ====================
 
-const CONFIGURED = { configured: true as const, passwordHash: 'h', secret: SECRET };
+const CONFIGURED = {
+  configured: true as const,
+  secret: SECRET,
+  users: [{ id: 'owner', passwordHash: 'h' }],
+  problems: [],
+};
 const MISSING = { configured: false as const, missing: ['AUTH_PASSWORD_HASH', 'AUTH_SECRET'] };
 
 const gate = (input: Partial<GateInput>) =>
@@ -365,23 +371,23 @@ test('middleware: no session redirects pages and refuses APIs and actions', asyn
 test('middleware: a valid cookie passes, a forged or expired one does not', async () => {
   configure({ production: true, configured: true });
 
-  const valid = await createSessionToken(SECRET, { persist: true });
+  const valid = await createSessionToken(SECRET, { userId: 'owner', persist: true });
   const ok = await runMiddleware('/accounts', { cookie: valid });
   assert.ok(passedThrough(ok));
   assert.equal(ok.headers.get('set-cookie'), null);
   assert.ok(passedThrough(await runMiddleware('/api/assistant/conversations', { cookie: valid })));
 
-  const forged = await createSessionToken(OTHER_SECRET, { persist: true });
+  const forged = await createSessionToken(OTHER_SECRET, { userId: 'owner', persist: true });
   assert.equal((await runMiddleware('/accounts', { cookie: forged })).status, 307);
   assert.equal((await runMiddleware('/api/scan-receipt', { cookie: forged })).status, 401);
 
-  const expired = await createSessionToken(SECRET, { persist: true, now: Date.now() - 31 * DAY });
+  const expired = await createSessionToken(SECRET, { userId: 'owner', persist: true, now: Date.now() - 31 * DAY });
   assert.equal((await runMiddleware('/accounts', { cookie: expired })).status, 307);
 });
 
 test('middleware: an older "stay signed in" session is renewed', async () => {
   configure({ production: true, configured: true });
-  const old = await createSessionToken(SECRET, { persist: true, now: Date.now() - 3 * DAY });
+  const old = await createSessionToken(SECRET, { userId: 'owner', persist: true, now: Date.now() - 3 * DAY });
   const response = await runMiddleware('/accounts', { cookie: old });
   assert.ok(passedThrough(response));
   const setCookie = response.headers.get('set-cookie') ?? '';
@@ -412,7 +418,7 @@ test('middleware: production without configuration answers 503 and names the var
   assert.match(body.error, /AUTH_PASSWORD_HASH and AUTH_SECRET/);
 
   // A cookie from before the configuration was lost does not open anything.
-  const stale = await createSessionToken(SECRET, { persist: true });
+  const stale = await createSessionToken(SECRET, { userId: 'owner', persist: true });
   assert.equal((await runMiddleware('/accounts', { cookie: stale })).status, 503);
 
   // The health check and the cron routes are not behind the login.
@@ -445,12 +451,12 @@ test('requireApiSession: 401 without a cookie, null with a valid one', async () 
   const denied = await requireApiSession();
   assert.equal(denied?.status, 401);
 
-  cookieJar.set(SESSION_COOKIE, await createSessionToken(OTHER_SECRET, { persist: true }));
+  cookieJar.set(SESSION_COOKIE, await createSessionToken(OTHER_SECRET, { userId: 'owner', persist: true }));
   assert.equal((await requireApiSession())?.status, 401);
 
-  cookieJar.set(SESSION_COOKIE, await createSessionToken(SECRET, { persist: true }));
+  cookieJar.set(SESSION_COOKIE, await createSessionToken(SECRET, { userId: 'owner', persist: true }));
   assert.equal(await requireApiSession(), null);
-  assert.deepEqual(await getSessionState(), { status: 'ok' });
+  assert.deepEqual(await getSessionState(), { status: 'ok', userId: 'owner' });
 });
 
 test('requireApiSession: missing configuration is 503 in production and open in development', async () => {
@@ -463,7 +469,11 @@ test('requireApiSession: missing configuration is 503 in production and open in 
 
   configure({ production: false, configured: false });
   assert.equal(await requireApiSession(), null);
-  assert.deepEqual(await getSessionState(), { status: 'open', missing: ['AUTH_PASSWORD_HASH', 'AUTH_SECRET'] });
+  assert.deepEqual(await getSessionState(), {
+    status: 'open',
+    missing: ['AUTH_PASSWORD_HASH', 'AUTH_SECRET'],
+    userId: 'owner',
+  });
 });
 
 test('requireSession: redirects a signed-out caller to the login page', async () => {
@@ -474,7 +484,7 @@ test('requireSession: redirects a signed-out caller to the login page', async ()
     return true;
   });
 
-  cookieJar.set(SESSION_COOKIE, await createSessionToken(SECRET, { persist: false }));
+  cookieJar.set(SESSION_COOKIE, await createSessionToken(SECRET, { userId: 'owner', persist: false }));
   await requireSession();
 
   configure({ production: true, configured: false });
@@ -521,7 +531,7 @@ test('the cron routes reject a missing or wrong secret', async () => {
     (await import('../app/api/insights/run/route')).POST,
   ];
   // A session cookie is not what these routes accept.
-  cookieJar.set(SESSION_COOKIE, await createSessionToken(SECRET, { persist: true }));
+  cookieJar.set(SESSION_COOKIE, await createSessionToken(SECRET, { userId: 'owner', persist: true }));
   for (const handler of routes) {
     for (const header of [undefined, 'Bearer wrong', 'Bearer cron-secret-for-testsX', 'cron-secret-for-tests', 'Bearer ']) {
       const response = await handler(cronRequest('/api/x', header));

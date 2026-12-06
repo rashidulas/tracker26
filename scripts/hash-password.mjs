@@ -12,6 +12,11 @@
  * Nothing is written to disk and the password itself is never printed.
  * Keep your existing AUTH_SECRET if you are only changing the password and
  * do not want to be signed out everywhere.
+ *
+ * npm run auth:hash -- <id>
+ *
+ * The same for an extra person (README, "More people"): prints
+ * AUTH_PASSWORD_HASH_<ID> only, since everyone shares AUTH_SECRET.
  */
 import { randomBytes } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -19,6 +24,7 @@ import bcrypt from 'bcryptjs';
 
 const COST = 12;
 const MIN_LENGTH = 10;
+const USER_ID = /^[a-z][a-z0-9_]{0,31}$/;
 
 function ask(question, { hidden }) {
   return new Promise((resolve) => {
@@ -44,6 +50,12 @@ async function readPiped() {
 }
 
 async function main() {
+  const userId = process.argv[2]?.trim().toLowerCase();
+  if (userId !== undefined && (!USER_ID.test(userId) || userId === 'owner')) {
+    console.error('Use an id of lowercase letters, digits and _ (not "owner"), e.g. npm run auth:hash -- rafi');
+    process.exit(1);
+  }
+
   let password;
   if (process.stdin.isTTY) {
     password = await ask('New password: ', { hidden: true });
@@ -68,6 +80,16 @@ async function main() {
 
   const hash = await bcrypt.hash(password, COST);
   const encoded = Buffer.from(hash, 'utf8').toString('base64');
+
+  if (userId) {
+    const suffix = userId.toUpperCase();
+    console.log(`\nAdd these to your host's environment variables (and .env.local to try it locally):\n`);
+    console.log(`AUTH_PASSWORD_HASH_${suffix}="${encoded}"`);
+    console.log(`DATABASE_URL_${suffix}="<their own database, e.g. your cluster with /tracker26_${userId} as the name>"`);
+    console.log(`\nand add ${userId} to EXTRA_USERS (comma-separated). Their password must differ from everyone else's.`);
+    return;
+  }
+
   const secret = randomBytes(32).toString('base64url');
 
   console.log('\nAdd these to .env.local and to your host\'s environment variables:\n');
