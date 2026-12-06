@@ -16,7 +16,13 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { NextResponse } from 'next/server';
-import { isProduction, notConfiguredMessage, readAuthConfig } from '@/lib/auth/config';
+import {
+  OWNER_ID,
+  findUser,
+  isProduction,
+  notConfiguredMessage,
+  readAuthConfig,
+} from '@/lib/auth/config';
 import { LOGIN_PATH } from '@/lib/auth/gate';
 import {
   SESSION_COOKIE,
@@ -26,10 +32,10 @@ import {
 } from '@/lib/auth/token';
 
 export type SessionState =
-  /** Signed in. */
-  | { status: 'ok' }
-  /** Development with the login not set up: usable, with a warning banner. */
-  | { status: 'open'; missing: string[] }
+  /** Signed in as `userId`. */
+  | { status: 'ok'; userId: string }
+  /** Development with the login not set up: usable as the owner, with a warning banner. */
+  | { status: 'open'; missing: string[]; userId: string }
   /** Production with the login not set up: nothing is served. */
   | { status: 'not-configured'; missing: string[] }
   | { status: 'signed-out' };
@@ -43,11 +49,28 @@ export async function getSessionState(): Promise<SessionState> {
   if (!config.configured) {
     return isProduction()
       ? { status: 'not-configured', missing: config.missing }
-      : { status: 'open', missing: config.missing };
+      : { status: 'open', missing: config.missing, userId: OWNER_ID };
   }
   const token = cookieStore.get(SESSION_COOKIE)?.value;
   const session = await verifySessionToken(token, config.secret);
-  return session ? { status: 'ok' } : { status: 'signed-out' };
+  return session && findUser(config, session.u)
+    ? { status: 'ok', userId: session.u }
+    : { status: 'signed-out' };
+}
+
+/**
+ * Who this request is for, or null when nobody is signed in or there is no
+ * request (a script, a cron run). lib/prisma.ts uses it to pick the database.
+ */
+export async function getSessionUserId(): Promise<string | null> {
+  let state: SessionState;
+  try {
+    state = await getSessionState();
+  } catch {
+    // cookies() outside a request.
+    return null;
+  }
+  return state.status === 'ok' || state.status === 'open' ? state.userId : null;
 }
 
 /**
@@ -78,8 +101,8 @@ export async function requireApiSession(): Promise<NextResponse | null> {
 }
 
 /** Set the session cookie. Only from a server action or route handler. */
-export async function startSession(secret: string, persist: boolean): Promise<void> {
-  const token = await createSessionToken(secret, { persist });
+export async function startSession(secret: string, persist: boolean, userId: string): Promise<void> {
+  const token = await createSessionToken(secret, { persist, userId });
   (await cookies()).set(SESSION_COOKIE, token, sessionCookieOptions(persist, isProduction()));
 }
 

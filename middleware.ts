@@ -12,7 +12,7 @@
  * API routes check the session again themselves (lib/auth/session.ts).
  */
 import { NextResponse, type NextRequest } from 'next/server';
-import { isProduction, notConfiguredMessage, readAuthConfig } from '@/lib/auth/config';
+import { findUser, isProduction, notConfiguredMessage, readAuthConfig } from '@/lib/auth/config';
 import { LOGIN_PATH, decideAccess } from '@/lib/auth/gate';
 import {
   SESSION_COOKIE,
@@ -75,7 +75,8 @@ export async function middleware(request: NextRequest) {
     isAction: request.method === 'POST' && request.headers.has('next-action'),
     config: authConfig,
     production,
-    signedIn: session !== null,
+    // A session for someone no longer configured is no session.
+    signedIn: session !== null && findUser(authConfig, session.u) !== undefined,
   });
 
   switch (decision.type) {
@@ -105,7 +106,7 @@ export async function middleware(request: NextRequest) {
       const response = NextResponse.next();
       // "Stay signed in" slides: a session used after a day gets a fresh 30 days.
       if (authConfig.configured && session && needsRefresh(session)) {
-        const token = await createSessionToken(authConfig.secret, { persist: true });
+        const token = await createSessionToken(authConfig.secret, { persist: true, userId: session.u });
         response.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(true, production));
       }
       return response;

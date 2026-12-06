@@ -9,6 +9,7 @@
  * Node only (server actions); not imported by middleware.
  */
 import bcrypt from 'bcryptjs';
+import type { AuthUser } from '@/lib/auth/config';
 
 const BCRYPT = /^\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}$/;
 
@@ -36,4 +37,15 @@ export async function verifyPassword(password: string, configuredHash: string): 
   }
   if (typeof password !== 'string' || password.length === 0 || password.length > 256) return false;
   return bcrypt.compare(password, hash);
+}
+
+/**
+ * The person this password belongs to, checked in order (the owner first).
+ * Everyone needs a different password: the first match wins.
+ */
+export async function findUserByPassword(password: string, users: AuthUser[]): Promise<AuthUser | null> {
+  for (const user of users) {
+    if (await verifyPassword(password, user.passwordHash)) return user;
+  }
+  return null;
 }

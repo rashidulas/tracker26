@@ -9,12 +9,19 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { isProduction, notConfiguredMessage, readAuthConfig } from '@/lib/auth/config';
 import { LOGIN_PATH } from '@/lib/auth/gate';
-import { verifyPassword } from '@/lib/auth/password';
+import { findUserByPassword } from '@/lib/auth/password';
 import { safeRedirectTarget } from '@/lib/auth/redirect';
 import { endSession, startSession } from '@/lib/auth/session';
 import { limiter, retryAfterText } from '@/lib/rateLimit';
 
-export type SignInState = { error?: string };
+export type SignInState = {
+  error?: string;
+  /**
+   * Where to go. The form loads it as a new page rather than a client-side
+   * navigation, so nothing the previous person loaded stays in memory.
+   */
+  redirectTo?: string;
+};
 
 /** Every wrong password costs at least this long, on top of the hash check. */
 const FAILURE_DELAY_MS = 600;
@@ -43,8 +50,8 @@ export async function signIn(_previous: SignInState, formData: FormData): Promis
   if (blocked) return { error: lockedMessage(blocked.retryAfterSeconds) };
 
   const password = formData.get('password');
-  const ok = typeof password === 'string' && (await verifyPassword(password, config.passwordHash));
-  if (!ok) {
+  const user = typeof password === 'string' ? await findUserByPassword(password, config.users) : null;
+  if (!user) {
     perAddress.consume(address);
     overall.consume('all');
     console.warn(`Login: wrong password from ${address}`);
@@ -55,8 +62,8 @@ export async function signIn(_previous: SignInState, formData: FormData): Promis
   }
 
   perAddress.reset(address);
-  await startSession(config.secret, formData.get('remember') === 'on');
-  redirect(safeRedirectTarget(formData.get('next')));
+  await startSession(config.secret, formData.get('remember') === 'on', user.id);
+  return { redirectTo: safeRedirectTarget(formData.get('next')) };
 }
 
 export async function signOut(): Promise<void> {

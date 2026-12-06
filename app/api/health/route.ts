@@ -1,31 +1,22 @@
 import { NextResponse } from 'next/server';
-import { prisma } from '@/lib/prisma';
+import { forEachUser, prisma } from '@/lib/prisma';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  try {
-    // Test database connection
-    await prisma.$connect();
-    
-    // Try a simple query
-    await prisma.category.count();
+  // Every person's database answers a simple query.
+  const runs = await forEachUser(() => prisma.category.count());
+  const failed = runs.filter((r) => !r.ok);
+  for (const run of failed) console.error(`Health check failed for ${run.userId}:`, 'error' in run ? run.error : '');
 
-    // Public (no login), so it reports status only: no counts, no error text.
-    return NextResponse.json({ 
-      status: 'ok', 
-      database: 'connected',
-      timestamp: new Date().toISOString()
-    });
-  } catch (error) {
-    console.error('Health check failed:', error);
-    return NextResponse.json({ 
-      status: 'error', 
-      database: 'disconnected',
-      timestamp: new Date().toISOString()
-    }, { status: 500 });
-  } finally {
-    await prisma.$disconnect();
-  }
+  // Public (no login), so it reports status only: no counts, names or error text.
+  return NextResponse.json(
+    {
+      status: failed.length === 0 ? 'ok' : 'error',
+      database: failed.length === 0 ? 'connected' : 'disconnected',
+      timestamp: new Date().toISOString(),
+    },
+    { status: failed.length === 0 ? 200 : 500 }
+  );
 }

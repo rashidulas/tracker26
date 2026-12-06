@@ -3,8 +3,9 @@
 A comprehensive personal finance management application built 
 ## Login
 
-The app has one user and one password. Every page, server action and API
-route needs a signed-in session, except the login page, static assets,
+The app has an owner, and optionally more people (see "More people" below),
+each with their own password and their own database. Every page, server
+action and API route needs a signed-in session, except the login page, static assets,
 `/api/health` (status only) and the two cron routes (which need
 `CRON_SECRET` instead).
 
@@ -51,6 +52,39 @@ starts with `await requireSession()` and every API route handler with
 `requireApiSession()` (`lib/auth/session.ts`), and
 `tests/authCoverage.test.ts` fails if a new action or route is added without
 it. Sessions use `iron-session`, hashing uses `bcryptjs`.
+
+### More people
+
+Someone else can use the same site with their own data. Each person has
+their own password and their own database; nothing is shared between them.
+There is no sign-up page: you add people yourself.
+
+1. Pick an id for them: lowercase letters, digits and `_`, e.g. `rafi`.
+2. Give them a database. The simplest is a new database name on the
+   cluster you already use: copy `DATABASE_URL` and change the name after
+   the host, e.g. `.../tracker26` to `.../tracker26_rafi`. It must not be
+   the same database as anyone else's (the app refuses to start their
+   session if it is).
+3. Create its collections and indexes once:
+   `DATABASE_URL="<their url>" npx prisma db push`
+4. Run `npm run auth:hash -- rafi` and have them type their password. It
+   must differ from everyone else's: sign-in finds the person by password.
+5. On the host, add `AUTH_PASSWORD_HASH_RAFI`, `DATABASE_URL_RAFI`, and
+   `EXTRA_USERS=rafi` (comma-separated for more people), then redeploy.
+
+They sign in on the same login page with their password. Their database
+starts empty: they add their own accounts and categories. To remove someone,
+take their id out of `EXTRA_USERS`; their sessions stop working at once and
+their database is left as it is.
+
+How it works: the session cookie records who signed in, and `lib/prisma.ts`
+sends every query to that person's database (code with nobody signed in,
+such as the cron routes, runs once per person with `forEachUser`). A
+query with no signed-in person fails rather than falling back to the owner.
+Sessions from before this change belong to the owner. Everyone shares
+`APP_TIMEZONE`, the AI provider key and its rate limits, and the
+notification keys. After signing in, the page reloads in full, so nothing
+the previous person loaded stays in the browser.
 
 ### Rate limits and upload limits
 

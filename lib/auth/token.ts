@@ -3,13 +3,15 @@
  *
  * Sealed (encrypted and signed) with iron-session, so the browser can neither
  * read nor change it, and a token sealed with another secret is rejected.
- * There is one user, so the token carries no identity: holding a valid one
- * is being signed in.
+ * It carries who signed in (`u`, an id from lib/auth/config.ts), which picks
+ * that person's database. Tokens from before there were several people (v1)
+ * carry no id and belong to the owner.
  *
  * iron-session uses the Web Crypto API, so this file also runs in
  * middleware.ts (Edge runtime). Keep it free of Node-only imports.
  */
 import { sealData, unsealData } from 'iron-session';
+import { OWNER_ID } from '@/lib/auth/config';
 
 export const SESSION_COOKIE = 'tracker26_session';
 
@@ -22,7 +24,9 @@ export const SHORT_TTL_SECONDS = 12 * 60 * 60;
 export const REFRESH_AFTER_SECONDS = DAY;
 
 export type SessionPayload = {
-  v: 1;
+  v: 2;
+  /** Who signed in. */
+  u: string;
   /** Issued at, ms since epoch. */
   iat: number;
   /** Expires at, ms since epoch. */
@@ -37,11 +41,17 @@ export function sessionTtlSeconds(persist: boolean) {
 
 export async function createSessionToken(
   secret: string,
-  options: { persist: boolean; now?: number }
+  options: { persist: boolean; userId: string; now?: number }
 ): Promise<string> {
   const now = options.now ?? Date.now();
   const ttl = sessionTtlSeconds(options.persist);
-  const payload: SessionPayload = { v: 1, iat: now, exp: now + ttl * 1000, persist: options.persist };
+  const payload: SessionPayload = {
+    v: 2,
+    u: options.userId,
+    iat: now,
+    exp: now + ttl * 1000,
+    persist: options.persist,
+  };
   return sealData(payload, { password: secret, ttl });
 }
 
@@ -54,9 +64,14 @@ export async function verifySessionToken(
   if (!token || token.length > 2048) return null;
   try {
     // ttl 0: expiry is checked below against `exp`, which is inside the seal.
-    const data = await unsealData<Partial<SessionPayload>>(token, { password: secret, ttl: 0 });
+    const data = await unsealData<Partial<Omit<SessionPayload, 'v'>> & { v?: number }>(token, {
+      password: secret,
+      ttl: 0,
+    });
+    const userId = data?.v === 1 ? OWNER_ID : data?.v === 2 ? data.u : undefined;
     if (
-      data?.v !== 1 ||
+      typeof userId !== 'string' ||
+      !userId ||
       typeof data.iat !== 'number' ||
       typeof data.exp !== 'number' ||
       typeof data.persist !== 'boolean'
@@ -64,7 +79,7 @@ export async function verifySessionToken(
       return null;
     }
     if (data.exp <= now || data.iat > now + 60_000) return null;
-    return { v: 1, iat: data.iat, exp: data.exp, persist: data.persist };
+    return { v: 2, u: userId, iat: data.iat, exp: data.exp, persist: data.persist };
   } catch {
     return null;
   }
