@@ -41,6 +41,7 @@ import { formatCurrency, formatDate } from '@/lib/utils';
 import { formatDay, todayInAppTimeZone } from '@/lib/dates';
 import type { BudgetOverview } from '@/lib/budgetData';
 import BudgetPanel from './BudgetPanel';
+import ExpenseStreak from './ExpenseStreak';
 import { AskButton } from '@/components/assistant/AskAssistant';
 
 interface LiabilityItem {
@@ -108,6 +109,12 @@ interface DashboardClientProps {
     upcoming: UpcomingItem[];
     suggestionCount: number;
     budget: BudgetOverview | null;
+    /** Today in the app timezone (YYYY-MM-DD). */
+    today: string;
+    /** Days marked as fully logged, for the logging streak. */
+    doneDays: string[];
+    /** Expense count and total per day (YYYY-MM-DD). */
+    expensesByDay: Record<string, { count: number; total: number }>;
   };
 }
 
@@ -357,6 +364,12 @@ export default function DashboardClient({ data }: DashboardClientProps) {
           );
         })}
       </div>
+
+      <ExpenseStreak
+        today={data.today}
+        doneDays={data.doneDays}
+        expensesByDay={data.expensesByDay}
+      />
 
       <motion.div
         custom={3}

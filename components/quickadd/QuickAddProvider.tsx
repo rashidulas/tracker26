@@ -21,6 +21,8 @@ type QuickAddData = NonNullable<Awaited<ReturnType<typeof getQuickAddData>>['dat
 
 interface QuickAddContextValue {
   open: () => void;
+  /** Open quick-add with the date set to `day` (YYYY-MM-DD) instead of today. */
+  openForDate: (day: string) => void;
 }
 
 const QuickAddContext = createContext<QuickAddContextValue | undefined>(undefined);
@@ -50,6 +52,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Remounts the form for each fresh open so smart defaults are re-read.
   const [formKey, setFormKey] = useState(0);
+  const [defaultDate, setDefaultDate] = useState<string | undefined>(undefined);
   const intentRef = useRef<SubmitIntent>('save');
   const loading = useRef(false);
 
@@ -85,11 +88,18 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(t);
   }, [load]);
 
-  const open = useCallback(() => {
-    setFormKey((k) => k + 1);
-    setIsOpen(true);
-    void load(); // refresh categories / accounts / merchants in the background
-  }, [load]);
+  const openWith = useCallback(
+    (date?: string) => {
+      setDefaultDate(date);
+      setFormKey((k) => k + 1);
+      setIsOpen(true);
+      void load(); // refresh categories / accounts / merchants in the background
+    },
+    [load]
+  );
+  // Not openWith directly: open is used as an onClick handler.
+  const open = useCallback(() => openWith(), [openWith]);
+  const openForDate = useCallback((day: string) => openWith(day), [openWith]);
 
   const close = useCallback(() => setIsOpen(false), []);
 
@@ -121,7 +131,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
   const onChat = pathname === '/chat' || pathname.startsWith('/chat/');
 
   return (
-    <QuickAddContext.Provider value={{ open }}>
+    <QuickAddContext.Provider value={{ open, openForDate }}>
       {children}
 
       {/* Desktop floating action button. Not on the chat page, where it would
@@ -187,6 +197,7 @@ export function QuickAddProvider({ children }: { children: ReactNode }) {
         {data ? (
           <ExpenseForm
             key={formKey}
+            defaultDate={defaultDate}
             categories={data.categories}
             accounts={data.accounts}
             friends={data.friends}

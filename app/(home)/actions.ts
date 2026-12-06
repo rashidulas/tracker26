@@ -1,11 +1,21 @@
 'use server';
 
+import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { signedFriendAmount } from '@/lib/friends';
 import { expenseCategoryAllocations, myShareOfExpense } from '@/lib/transactions';
 import { loadAccountBalances } from '@/lib/ledgerBalances';
 import { goalProgress } from '@/lib/goals';
-import { todayInAppTimeZone, monthRange, toDayString, eachDay, formatDay } from '@/lib/dates';
+import {
+  todayInAppTimeZone,
+  monthRange,
+  toDayString,
+  eachDay,
+  formatDay,
+  lastNDaysRange,
+  addDays,
+  isValidDay,
+} from '@/lib/dates';
 import { loadSuggestions, loadUpcoming } from '@/lib/recurringQueries';
 import { loadBudgetOverview } from '@/lib/budgetData';
 import { requireSession } from '@/lib/auth/session';
@@ -14,6 +24,9 @@ import { requireSession } from '@/lib/auth/session';
 function spentFrom(agg: { _sum: { amount: number | null; sharedAmount: number | null } }) {
   return (agg._sum.amount || 0) - (agg._sum.sharedAmount || 0);
 }
+
+/** How far back the logging streak calendar looks. */
+const STREAK_WINDOW_DAYS = 400;
 
 export async function getDashboardData() {
   await requireSession();
@@ -36,6 +49,8 @@ export async function getDashboardData() {
       trendRows,
       upcoming,
       suggestions,
+      expenseDays,
+      doneDays,
     ] = await Promise.all([
       prisma.transaction.aggregate({
         where: { kind: 'INCOME', date: thisMonth },
@@ -94,7 +109,26 @@ export async function getDashboardData() {
       }),
       loadUpcoming(today),
       loadSuggestions(today),
+      // Expenses per day and the days marked done, for the logging streak.
+      prisma.transaction.groupBy({
+        by: ['date'],
+        where: { kind: 'EXPENSE', date: lastNDaysRange(STREAK_WINDOW_DAYS, today) },
+        _count: { _all: true },
+        _sum: { amount: true, sharedAmount: true },
+      }),
+      prisma.loggedDay.findMany({
+        where: { day: { gte: addDays(today, -(STREAK_WINDOW_DAYS - 1)) } },
+        select: { day: true },
+      }),
     ]);
+
+    const expensesByDay: Record<string, { count: number; total: number }> = {};
+    for (const row of expenseDays) {
+      const key = toDayString(row.date);
+      const day = (expensesByDay[key] ??= { count: 0, total: 0 });
+      day.count += row._count._all;
+      day.total += spentFrom(row);
+    }
 
     const totalsByCategory = new Map<string, number>();
     for (const expense of monthExpenses) {
@@ -237,11 +271,34 @@ export async function getDashboardData() {
         budget,
         upcoming,
         suggestionCount: suggestions.length,
+        today,
+        doneDays: doneDays.map((d) => d.day),
+        expensesByDay,
       },
     };
   } catch (error) {
     console.error('Error fetching dashboard data:', error);
     const errorMessage = error instanceof Error ? error.message : 'Failed to fetch dashboard data';
     return { success: false, error: `Failed to fetch dashboard data: ${errorMessage}` };
+  }
+}
+
+/** Mark a day as fully logged (or unmark it) for the Home logging streak. */
+export async function setDayLogged(day: string, done: boolean) {
+  await requireSession();
+  try {
+    if (!isValidDay(day) || day > todayInAppTimeZone()) {
+      return { success: false as const, error: 'Pick today or an earlier day' };
+    }
+    if (done) {
+      await prisma.loggedDay.upsert({ where: { day }, create: { day }, update: {} });
+    } else {
+      await prisma.loggedDay.deleteMany({ where: { day } });
+    }
+    revalidatePath('/');
+    return { success: true as const };
+  } catch (error) {
+    console.error('Error saving logged day:', error);
+    return { success: false as const, error: 'Could not save — try again' };
   }
 }
