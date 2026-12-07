@@ -18,6 +18,7 @@ import {
 } from '@/lib/dates';
 import { loadSuggestions, loadUpcoming } from '@/lib/recurringQueries';
 import { loadBudgetOverview } from '@/lib/budgetData';
+import { loadCategoryYear } from '@/lib/categorySpending';
 import { requireSession } from '@/lib/auth/session';
 
 /** Spending from an aggregate: your share, not what friends owe you back. */
@@ -51,6 +52,7 @@ export async function getDashboardData() {
       suggestions,
       expenseDays,
       doneDays,
+      categoryYear,
     ] = await Promise.all([
       prisma.transaction.aggregate({
         where: { kind: 'INCOME', date: thisMonth },
@@ -119,6 +121,10 @@ export async function getDashboardData() {
       prisma.loggedDay.findMany({
         where: { day: { gte: addDays(today, -(STREAK_WINDOW_DAYS - 1)) } },
         select: { day: true },
+      }),
+      loadCategoryYear(Number(today.slice(0, 4)), today).catch((error) => {
+        console.error('Error loading category spending:', error);
+        return null;
       }),
     ]);
 
@@ -274,6 +280,7 @@ export async function getDashboardData() {
         today,
         doneDays: doneDays.map((d) => d.day),
         expensesByDay,
+        categoryYear,
       },
     };
   } catch (error) {
@@ -300,5 +307,21 @@ export async function setDayLogged(day: string, done: boolean) {
   } catch (error) {
     console.error('Error saving logged day:', error);
     return { success: false as const, error: 'Could not save — try again' };
+  }
+}
+
+/** Spending by category for every month of `year`, for the Home category panel. */
+export async function getCategorySpending(year: number) {
+  await requireSession();
+  const today = todayInAppTimeZone();
+  const current = Number(today.slice(0, 4));
+  if (!Number.isInteger(year) || year < 2000 || year > current) {
+    return { success: false as const, error: 'Pick a year up to this one' };
+  }
+  try {
+    return { success: true as const, data: await loadCategoryYear(year, today) };
+  } catch (error) {
+    console.error('Error loading category spending:', error);
+    return { success: false as const, error: 'Could not load that year — try again' };
   }
 }

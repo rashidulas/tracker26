@@ -42,6 +42,8 @@ import { formatDay, todayInAppTimeZone } from '@/lib/dates';
 import type { BudgetOverview } from '@/lib/budgetData';
 import BudgetPanel from './BudgetPanel';
 import ExpenseStreak from './ExpenseStreak';
+import CategorySpending from './CategorySpending';
+import type { CategoryYearData } from '@/lib/categorySpendingTypes';
 import { AskButton } from '@/components/assistant/AskAssistant';
 
 interface LiabilityItem {
@@ -115,6 +117,8 @@ interface DashboardClientProps {
     doneDays: string[];
     /** Expense count and total per day (YYYY-MM-DD). */
     expensesByDay: Record<string, { count: number; total: number }>;
+    /** Spending by category per month this year; null if it failed to load. */
+    categoryYear: CategoryYearData | null;
   };
 }
 
@@ -364,6 +368,8 @@ export default function DashboardClient({ data }: DashboardClientProps) {
           );
         })}
       </div>
+
+      {data.categoryYear && <CategorySpending initial={data.categoryYear} />}
 
       <ExpenseStreak
         today={data.today}

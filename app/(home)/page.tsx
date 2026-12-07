@@ -30,6 +30,7 @@ const emptyData = {
   suggestionCount: 0,
   doneDays: [],
   expensesByDay: {},
+  categoryYear: null,
 };
 
 /** Stored insights and recaps for the top of the dashboard. Reads only; never fails the page. */
