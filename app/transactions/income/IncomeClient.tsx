@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Plus, Filter, X, TrendingUp } from 'lucide-react';
 import Modal from '@/components/Modal';
@@ -39,7 +39,7 @@ import {
   useSelection,
 } from '@/components/transactions/TransactionList';
 
-const EMPTY_FILTERS = { startDate: '', endDate: '', categoryId: '', subcategoryId: '' };
+const EMPTY_FILTERS = { startDate: '', endDate: '', categoryId: '', subcategoryId: '', accountId: '' };
 
 export default function IncomeClient({
   initialParts,
@@ -63,12 +63,13 @@ export default function IncomeClient({
   );
   const income = useMemo(() => groupIncomeRows(parts, accountNameById), [parts, accountNameById]);
 
-  // ?category=&from=&to= (e.g. links from Insights and Budgets) pre-fill the filters.
+  // ?category=&account=&from=&to= (e.g. links from Insights and Budgets) pre-fill the filters.
   const linkedFilters = {
     ...EMPTY_FILTERS,
     startDate: searchParams.get('from') || '',
     endDate: searchParams.get('to') || '',
     categoryId: searchParams.get('category') || '',
+    accountId: searchParams.get('account') || '',
   };
   const hasLinkedFilters = Object.values(linkedFilters).some(Boolean);
   const [month, setMonth] = useMonthParam(
@@ -106,6 +107,7 @@ export default function IncomeClient({
         if (filters.endDate && key > filters.endDate) return false;
         if (filters.categoryId && item.categoryId !== filters.categoryId) return false;
         if (filters.subcategoryId && item.subcategoryId !== filters.subcategoryId) return false;
+        if (filters.accountId && !item.accounts.some((a) => a.accountId === filters.accountId)) return false;
         // An income row lists its accounts; the filter reads them as account splits.
         if (smart.active && !matchesFilters({ ...item, accountSplits: item.accounts }, smart.filters)) return false;
         return matchesSearch(
@@ -124,11 +126,20 @@ export default function IncomeClient({
     [income, month, filters, debouncedQuery, smart.active, smart.filters]
   );
 
-  const groups = useMemo(() => groupByDay(filtered, (i) => i.date, (i) => i.amount), [filtered]);
+  // With an account filter, a split income counts only what went to that account.
+  const amountInView = useCallback(
+    (i: IncomeRow) =>
+      filters.accountId
+        ? i.accounts.filter((a) => a.accountId === filters.accountId).reduce((sum, a) => sum + a.amount, 0)
+        : i.amount,
+    [filters.accountId]
+  );
+
+  const groups = useMemo(() => groupByDay(filtered, (i) => i.date, amountInView), [filtered, amountInView]);
   const selection = useSelection(filtered.map((i) => i.id));
   const selectedRows = filtered.filter((i) => selection.selected.has(i.id));
   const selectedTotal = selectedRows.reduce((sum, i) => sum + i.amount, 0);
-  const totalIncome = filtered.reduce((sum, item) => sum + item.amount, 0);
+  const totalIncome = filtered.reduce((sum, item) => sum + amountInView(item), 0);
   const activeFilterCount = Object.values(filters).filter(Boolean).length;
   const resetKey = `${month}|${debouncedQuery}|${JSON.stringify(filters)}|${JSON.stringify(smart.filters)}`;
 
@@ -278,7 +289,7 @@ export default function IncomeClient({
               <X size={18} />
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <Input
               label="Start Date"
               type="date"
@@ -312,6 +323,15 @@ export default function IncomeClient({
                   label: filters.categoryId ? 'All Subcategories' : 'Select category first',
                 },
                 ...filterSubcategories.map((s) => ({ value: s.id, label: s.name })),
+              ]}
+            />
+            <Select
+              label="Account"
+              value={filters.accountId}
+              onChange={(e) => setFilters({ ...filters, accountId: e.target.value })}
+              options={[
+                { value: '', label: 'All Accounts' },
+                ...accounts.map((a) => ({ value: a.id, label: a.name })),
               ]}
             />
           </div>
