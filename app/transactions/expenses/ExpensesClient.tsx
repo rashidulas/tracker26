@@ -107,7 +107,7 @@ function categoryShare(
     .reduce((sum, s) => sum + s.amount, 0);
 }
 
-const EMPTY_FILTERS = { startDate: '', endDate: '', categoryId: '', subcategoryId: '' };
+const EMPTY_FILTERS = { startDate: '', endDate: '', categoryId: '', subcategoryId: '', accountId: '' };
 
 export default function ExpensesClient({
   initialExpenses,
@@ -148,12 +148,13 @@ export default function ExpensesClient({
     []
   );
 
-  // ?category=&from=&to= (e.g. links from Insights and Budgets) pre-fill the filters.
+  // ?category=&account=&from=&to= (e.g. links from Insights and Budgets) pre-fill the filters.
   const linkedFilters = {
     ...EMPTY_FILTERS,
     startDate: searchParams.get('from') || '',
     endDate: searchParams.get('to') || '',
     categoryId: searchParams.get('category') || '',
+    accountId: searchParams.get('account') || '',
   };
   const hasLinkedFilters = Object.values(linkedFilters).some(Boolean);
   const [month, setMonth] = useMonthParam(
@@ -198,6 +199,12 @@ export default function ExpensesClient({
         if (filters.endDate && key > filters.endDate) return false;
         if (filters.categoryId && categoryShare(expense, filters.categoryId) === 0) return false;
         if (filters.subcategoryId && expense.subcategoryId !== filters.subcategoryId) return false;
+        if (
+          filters.accountId &&
+          expense.accountId !== filters.accountId &&
+          expense.toAccount?.id !== filters.accountId
+        )
+          return false;
         if (smart.active && !matchesFilters(expense, smart.filters)) return false;
         return matchesSearch(
           debouncedQuery,
@@ -431,7 +438,7 @@ export default function ExpensesClient({
                   <X size={18} />
                 </button>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <Input
                   label="Start Date"
                   type="date"
@@ -465,6 +472,15 @@ export default function ExpensesClient({
                       label: filters.categoryId ? 'All Subcategories' : 'Select category first',
                     },
                     ...filterSubcategories.map((s) => ({ value: s.id, label: s.name })),
+                  ]}
+                />
+                <Select
+                  label="Account"
+                  value={filters.accountId}
+                  onChange={(e) => setFilters({ ...filters, accountId: e.target.value })}
+                  options={[
+                    { value: '', label: 'All Accounts' },
+                    ...accounts.map((a) => ({ value: a.id, label: a.name })),
                   ]}
                 />
               </div>
